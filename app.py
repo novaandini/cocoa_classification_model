@@ -13,6 +13,19 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# Static paths untuk kedua model (default: model_cocoa)
+MODEL_PATHS = {
+    "model_cocoa": {
+        "weights": Path("runs/classify/model_cocoa/weights/best.pt"),
+        "results": Path("runs/classify/model_cocoa/results.csv"),
+    },
+    "old_model_cocoa": {
+        "weights": Path("runs/classify/old_model_cocoa/weights/best.pt"),
+        "results": Path("runs/classify/old_model_cocoa/results.csv"),
+    },
+}
+DEFAULT_MODEL = "model_cocoa"
+
 # Gambar hero: letakkan foto kebun kakao di assets/hero.jpg untuk tampilan terbaik
 HERO_IMAGE_CANDIDATES = [
     Path("assets/hero.jpg"),
@@ -37,14 +50,10 @@ NAV_ITEMS = [
 # ----------------------------------------------------------------------------
 # Helpers
 # ----------------------------------------------------------------------------
-def find_weights() -> Path | None:
-    """Cari best.pt terbaru di dalam folder runs/ (mendukung struktur folder apa pun)."""
-    candidates = sorted(
-        Path("runs").glob("**/weights/best.pt"),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
+def find_weights(model_name: str = DEFAULT_MODEL) -> Path | None:
+    """Ambil path static best.pt untuk model yang dipilih (default: model_cocoa)."""
+    weights_path = MODEL_PATHS[model_name]["weights"]
+    return weights_path if weights_path.exists() else None
 
 
 def image_to_data_uri(path: Path) -> str | None:
@@ -424,6 +433,55 @@ def render_history() -> None:
             st.rerun()
 
 
+def load_results_csv(csv_path: Path) -> pd.DataFrame | None:
+    if not csv_path.exists():
+        return None
+    df = pd.read_csv(csv_path)
+    df.columns = df.columns.str.strip()
+    if "epoch" in df.columns:
+        df = df.set_index("epoch")
+    return df
+
+
+def render_model_metrics_section(model_name: str, csv_path: Path) -> pd.DataFrame | None:
+    st.markdown(f"### {model_name}")
+    df = load_results_csv(csv_path)
+    if df is None:
+        st.info(f"File `{csv_path.as_posix()}` not found.")
+        return None
+
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        st.markdown("**Loss per Epoch**")
+        loss_cols = {c: c.replace("/loss", " loss").title() for c in ("train/loss", "val/loss") if c in df.columns}
+        if loss_cols:
+            st.line_chart(
+                df[list(loss_cols)].rename(columns=loss_cols),
+                color=["#71492C", "#D9A066"][: len(loss_cols)],
+            )
+        else:
+            st.info(f"No loss columns found in `{csv_path.as_posix()}`.")
+
+    with c2:
+        st.markdown("**Validation Accuracy per Epoch (%)**")
+        acc_cols = {
+            c: label
+            for c, label in (("metrics/accuracy_top1", "Top-1 (%)"), ("metrics/accuracy_top5", "Top-5 (%)"))
+            if c in df.columns
+        }
+        if acc_cols:
+            acc_df = (df[list(acc_cols)] * 100).rename(columns=acc_cols)
+            if "Top-1 (%)" in acc_df.columns:
+                best_val = acc_df["Top-1 (%)"].max()
+                best_epoch = acc_df["Top-1 (%)"].idxmax()
+                st.caption(f"Best Top-1 Accuracy: **{best_val:.2f}%** (Epoch {int(best_epoch)})")
+            st.line_chart(acc_df, color=["#71492C", "#7FA36B"][: len(acc_cols)])
+        else:
+            st.info(f"No accuracy columns found in `{csv_path.as_posix()}`.")
+
+    return df
+
+
 def render_about(weights: Path | None) -> None:
     page_header("About Model", "Architecture, classes, and training progress.")
 
@@ -432,42 +490,35 @@ def render_about(weights: Path | None) -> None:
     st.markdown(
         f"""
         <div class="content-card">
-            <strong>Model:</strong> Ultralytics YOLO26n-CLS<br>
+            <strong>Default Model:</strong> {DEFAULT_MODEL} (Ultralytics YOLO26n-CLS)<br>
             <strong>Input size:</strong> 224 × 224 px<br>
             <strong>Classes ({len(CLASS_DESCRIPTIONS)}):</strong> {class_list}<br>
-            <strong>Weights:</strong> {status}
+            <strong>Active Weights:</strong> {status}
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    results_csv = weights.parent.parent / "results.csv" if weights else None
-    if not results_csv or not results_csv.exists():
-        st.info("Training metrics (`results.csv`) will appear here after training.")
-        return
+    new_df = render_model_metrics_section("model_cocoa", MODEL_PATHS["model_cocoa"]["results"])
+    st.markdown('<hr class="warm-divider">', unsafe_allow_html=True)
+    old_df = render_model_metrics_section("old_model_cocoa", MODEL_PATHS["old_model_cocoa"]["results"])
 
-    history = pd.read_csv(results_csv)
-    history.columns = history.columns.str.strip()
-    history = history.set_index("epoch")
-
-    c1, c2 = st.columns(2, gap="large")
-    with c1:
-        st.markdown("**Loss per Epoch**")
-        loss_cols = {c: c.replace("/loss", " loss").title() for c in ("train/loss", "val/loss") if c in history}
-        if loss_cols:
-            st.line_chart(history[list(loss_cols)].rename(columns=loss_cols), color=["#71492C", "#D9A066"][: len(loss_cols)])
-    with c2:
-        st.markdown("**Validation Accuracy per Epoch (%)**")
-        acc_cols = {
-            c: label
-            for c, label in (("metrics/accuracy_top1", "Top-1"), ("metrics/accuracy_top5", "Top-5"))
-            if c in history
-        }
-        if acc_cols:
-            st.line_chart(
-                (history[list(acc_cols)] * 100).rename(columns=acc_cols),
-                color=["#71492C", "#7FA36B"][: len(acc_cols)],
-            )
+    if (
+        old_df is not None
+        and new_df is not None
+        and "metrics/accuracy_top1" in old_df.columns
+        and "metrics/accuracy_top1" in new_df.columns
+    ):
+        st.markdown('<hr class="warm-divider">', unsafe_allow_html=True)
+        st.markdown("### Top-1 Accuracy Comparison (%)")
+        comp_df = pd.concat(
+            [
+                (old_df["metrics/accuracy_top1"] * 100).rename("old_model_cocoa"),
+                (new_df["metrics/accuracy_top1"] * 100).rename("model_cocoa"),
+            ],
+            axis=1,
+        )
+        st.line_chart(comp_df, color=["#D9A066", "#71492C"])
 
 
 # ----------------------------------------------------------------------------
