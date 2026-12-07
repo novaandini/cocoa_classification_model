@@ -1,0 +1,22 @@
+# Virtual environments & Python caches
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Raw / training datasets & caches (keep test/ for model testing)
+train/
+val/
+dataset/
+kakao-campur1.zip
+*.cache
+
+# Pretrained base weights (auto-downloaded by Ultralytics)
+yolo26n-cls.pt
+
+# Ignore training run artifacts except best.pt and results.csv
+runs/**/*
+!runs/**/
+!runs/**/weights/best.pt
+!runs/**/results.csv
